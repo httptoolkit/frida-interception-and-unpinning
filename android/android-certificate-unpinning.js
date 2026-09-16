@@ -382,8 +382,11 @@ const PINNING_FIXES = {
 
     'io.netty.handler.ssl.util.FingerprintTrustManagerFactory': [
         {
-            methodName: 'checkTrusted',
-            replacement: () => NO_OP
+            methodName: 'engineGetTrustManagers',
+            replacement: () => {
+                const customTrustManagerFactory = getCustomTrustManagerFactory();
+                return () => customTrustManagerFactory.getTrustManagers();
+            }
         }
     ],
 
