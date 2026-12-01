@@ -71,14 +71,24 @@ if ! adb shell "ps -A | grep '[f]rida-server-$FRIDA_VERSION'" > /dev/null; then
 
   adb push $FRIDA_SERVER_LOCAL $FRIDA_SERVER_REMOTE
   adb shell "chmod 755 $FRIDA_SERVER_REMOTE"
-  adb shell "nohup $FRIDA_SERVER_REMOTE >/dev/null 2>&1 &"
+  FRIDA_SERVER_LOG="/data/local/tmp/frida-server.log"
+  adb shell "nohup $FRIDA_SERVER_REMOTE >$FRIDA_SERVER_LOG 2>&1 &"
 
   # Starting the server is async, so we wait for it to actually accept connections:
   for _ in $(seq 30); do
     if frida-ps -U > /dev/null 2>&1; then break; fi
     sleep 1
   done
-  frida-ps -U > /dev/null
+  if ! frida-ps -U > /dev/null; then
+    echo "Frida server $FRIDA_VERSION failed to start. Server processes:" >&2
+    adb shell "ps -A | grep '[f]rida-server'" >&2 || echo "(none running)" >&2
+    echo "Server output:" >&2
+    adb shell "cat $FRIDA_SERVER_LOG" >&2 || true
+    echo "Recent crash logs:" >&2
+    adb logcat -d -b crash -t 100 >&2 || true
+    adb logcat -d -t 200 | grep -i -E 'frida|linker|DEBUG' >&2 || true
+    exit 1
+  fi
 
   echo "Frida server $FRIDA_VERSION started on device."
 else
