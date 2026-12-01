@@ -80,24 +80,8 @@ if ! adb shell "ps -A | grep '[f]rida-server-$FRIDA_VERSION'" > /dev/null; then
     sleep 1
   done
   if ! frida-ps -U > /dev/null; then
-    {
-      echo "Frida server $FRIDA_VERSION failed to start."
-      echo "Final frida-ps attempt:"
-      time timeout 60 frida-ps -U; echo "(exit code $?)"
-      echo "Server processes & threads:"
-      adb shell "ps -A -T -o USER,PID,TID,PPID,WCHAN,STAT,CMD,NAME | grep '[f]rida'" || echo "(none running)"
-      echo "Server output:"
-      adb shell "cat $FRIDA_SERVER_LOG" || true
-      for pid in $(adb shell "pgrep -f '[f]rida-server'" | tr -d '\r'); do
-        echo "Status & native stacks of $pid:"
-        adb shell "cat /proc/$pid/status | grep -E '^(Name|State|PPid|Uid|Gid|Threads)'" || true
-        adb shell "debuggerd -b $pid" || true
-      done
-      echo "Crash buffer:"
-      adb logcat -d -b crash || true
-      echo "Related logcat:"
-      adb logcat -d | grep -E 'frida|linker|DEBUG|art |AndroidRuntime' | tail -200 || true
-    } >&2
+    echo "Frida server $FRIDA_VERSION is not responding, collecting diagnostics..." >&2
+    "$(dirname "$0")/diagnose-frida.sh" "$FRIDA_VERSION" "$FRIDA_ARCH" || true
     exit 1
   fi
 

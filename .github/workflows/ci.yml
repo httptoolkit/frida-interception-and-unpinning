@@ -142,3 +142,11 @@ jobs:
             echo "Emulator ready to test"
             cd test/android && npm install && npm test -- --retries 3
             echo "Tests completed."
+
+      - name: Upload Frida diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frida-diagnostics-api-${{ matrix.api-level }}
+          path: /tmp/frida-diagnostics
+          if-no-files-found: ignore
