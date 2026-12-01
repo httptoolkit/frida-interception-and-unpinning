@@ -65,12 +65,14 @@ jobs:
         run: cd test/native && npm install && npm test
 
   test-android:
-    name: Test on Android emulator
+    name: Test on Android emulator (API ${{ matrix.api-level }}, Frida ${{ matrix.frida-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         api-level: [26, 28, 30, 33, 35, 36]
+        # 17.27.5+ hangs on Android 8: https://github.com/frida/frida-core/commit/9ca59732
+        frida-version: ['17.27.4', '17.15.1']
     steps:
       - uses: actions/checkout@v7
 
@@ -88,7 +90,7 @@ jobs:
 
       - name: Install Frida CLI
         run: |
-          pip install --user frida-tools==14.10.4
+          pip install --user frida-tools==14.10.4 frida==${{ matrix.frida-version }}
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       # Apparently significantly improves emulator performance:
