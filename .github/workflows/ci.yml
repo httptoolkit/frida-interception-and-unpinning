@@ -71,8 +71,7 @@ jobs:
       fail-fast: false
       matrix:
         api-level: [26, 28, 30, 33, 35, 36]
-        # 17.27.5+ hangs on Android 8: https://github.com/frida/frida-core/commit/9ca59732
-        frida-version: ['17.27.4', '17.15.1']
+        frida-version: ['17.31.0', '17.15.1']
     steps:
       - uses: actions/checkout@v7
 
