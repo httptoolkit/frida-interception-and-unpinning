@@ -67,6 +67,28 @@ const MAX_CHAIN_LENGTH_TO_SCAN = 1000;
 // Preallocated once then returned by our SSL_get_psk_identity hook below.
 const PSK_IDENTITY = Memory.allocUtf8String('PSK_IDENTITY_PLACEHOLDER');
 
+// BoringSSL's libssl uses some functions from libcrypto, which may be a separate module, as on
+// Android. Frida (17.30+) only searches a module's own exports on ELF, so for these we also check
+// its direct dependencies, matching what dlsym would do. Darwin always used the module's own
+// exports only, so we keep that there.
+function findCallableExport(targetModule, name) {
+    const ownExport = targetModule.findExportByName(name);
+    if (ownExport || Process.platform === 'darwin') return ownExport;
+
+    for (const dependency of targetModule.enumerateDependencies()) {
+        const dependencyModule = Process.findModuleByName(getModuleName(dependency.name));
+        const dependencyExport = dependencyModule?.findExportByName(name);
+        if (dependencyExport) return dependencyExport;
+    }
+    return null;
+}
+
+function getCallableExport(targetModule, name) {
+    const address = findCallableExport(targetModule, name);
+    if (!address) throw new Error(`${targetModule.path}: unable to find export '${name}'`);
+    return address;
+}
+
 // Reading a STACK_OF(CRYPTO_BUFFER). BoringSSL exports OPENSSL_sk_num & OPENSSL_sk_value, plus
 // sk_num & sk_value as deprecated aliases for them, but Apple's libboringssl.dylib on iOS 26
 // exports none of the four, so where they're all missing we read the stack ourselves.
@@ -79,8 +101,8 @@ function getStackAccessors(targetModule) {
         ['OPENSSL_sk_num', 'OPENSSL_sk_value'],
         ['sk_num', 'sk_value']
     ].map(([numName, valueName]) => ({
-        num: targetModule.findExportByName(numName),
-        value: targetModule.findExportByName(valueName)
+        num: findCallableExport(targetModule, numName),
+        value: findCallableExport(targetModule, valueName)
     })).find(({ num, value }) => num && value);
 
     if (exportedAccessors) {
@@ -131,12 +153,12 @@ function patchTargetLib(targetModule, targetName) {
     // Crypto buffer methods:
     // https://commondatastorage.googleapis.com/chromium-boringssl-docs/pool.h.html
     const crypto_buffer_len = new NativeFunction(
-        targetModule.getExportByName('CRYPTO_BUFFER_len'),
+        getCallableExport(targetModule, 'CRYPTO_BUFFER_len'),
         'size_t', ['pointer']
     );
 
     const crypto_buffer_data = new NativeFunction(
-        targetModule.getExportByName('CRYPTO_BUFFER_data'),
+        getCallableExport(targetModule, 'CRYPTO_BUFFER_data'),
         'pointer', ['pointer']
     );
 
@@ -340,7 +362,7 @@ function patchTargetLib(targetModule, targetName) {
         )();
 
         X509_STORE_CTX_get_ex_data = new NativeFunction(
-            targetModule.getExportByName('X509_STORE_CTX_get_ex_data'),
+            getCallableExport(targetModule, 'X509_STORE_CTX_get_ex_data'),
             'pointer', ['pointer', 'int']
         );
 
