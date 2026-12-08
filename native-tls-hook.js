@@ -67,26 +67,29 @@ const MAX_CHAIN_LENGTH_TO_SCAN = 1000;
 // Preallocated once then returned by our SSL_get_psk_identity hook below.
 const PSK_IDENTITY = Memory.allocUtf8String('PSK_IDENTITY_PLACEHOLDER');
 
-// BoringSSL's libssl uses some functions from libcrypto, which may be a separate module, as on
-// Android. Frida (17.30+) only searches a module's own exports on ELF, so for these we also check
-// its direct dependencies, matching what dlsym would do. Darwin always used the module's own
-// exports only, so we keep that there.
-function findCallableExport(targetModule, name) {
+// Some functions BoringSSL's libssl uses come from libcrypto, a separate module on Android. Frida
+// 17.30+ only searches a module's own exports on ELF, so we check its dependencies too, as dlsym
+// would. Those may not be loaded yet when we first see the module, so we look these up lazily.
+function findCryptoExport(targetModule, name) {
     const ownExport = targetModule.findExportByName(name);
     if (ownExport || Process.platform === 'darwin') return ownExport;
 
-    for (const dependency of targetModule.enumerateDependencies()) {
-        const dependencyModule = Process.findModuleByName(getModuleName(dependency.name));
-        const dependencyExport = dependencyModule?.findExportByName(name);
-        if (dependencyExport) return dependencyExport;
-    }
-    return null;
+    return targetModule.enumerateDependencies()
+        .map((dependency) => Process.findModuleByName(getModuleName(dependency.name)))
+        .map((module) => module?.findExportByName(name))
+        .find(Boolean) ?? null;
 }
 
-function getCallableExport(targetModule, name) {
-    const address = findCallableExport(targetModule, name);
-    if (!address) throw new Error(`${targetModule.path}: unable to find export '${name}'`);
-    return address;
+function lazyCryptoFunction(targetModule, name, retType, argTypes) {
+    let fn;
+    return (...args) => {
+        if (!fn) {
+            const address = findCryptoExport(targetModule, name);
+            if (!address) throw new Error(`${targetModule.path}: unable to find export '${name}'`);
+            fn = new NativeFunction(address, retType, argTypes);
+        }
+        return fn(...args);
+    };
 }
 
 // Reading a STACK_OF(CRYPTO_BUFFER). BoringSSL exports OPENSSL_sk_num & OPENSSL_sk_value, plus
@@ -96,13 +99,24 @@ function getCallableExport(targetModule, name) {
 // The struct is opaque in BoringSSL's headers, so that does depend on its internal layout:
 //
 //     struct stack_st { size_t num; void **data; int sorted; size_t num_alloc; ... }
+//
+// Like the crypto functions above, these are resolved lazily, on first use.
 function getStackAccessors(targetModule) {
+    let accessors;
+    const resolve = () => accessors ??= resolveStackAccessors(targetModule);
+    return {
+        sk_num: (stack) => resolve().sk_num(stack),
+        sk_value: (stack, i) => resolve().sk_value(stack, i)
+    };
+}
+
+function resolveStackAccessors(targetModule) {
     const exportedAccessors = [
         ['OPENSSL_sk_num', 'OPENSSL_sk_value'],
         ['sk_num', 'sk_value']
     ].map(([numName, valueName]) => ({
-        num: findCallableExport(targetModule, numName),
-        value: findCallableExport(targetModule, valueName)
+        num: findCryptoExport(targetModule, numName),
+        value: findCryptoExport(targetModule, valueName)
     })).find(({ num, value }) => num && value);
 
     if (exportedAccessors) {
@@ -152,13 +166,13 @@ function patchTargetLib(targetModule, targetName) {
 
     // Crypto buffer methods:
     // https://commondatastorage.googleapis.com/chromium-boringssl-docs/pool.h.html
-    const crypto_buffer_len = new NativeFunction(
-        getCallableExport(targetModule, 'CRYPTO_BUFFER_len'),
+    const crypto_buffer_len = lazyCryptoFunction(targetModule,
+        'CRYPTO_BUFFER_len',
         'size_t', ['pointer']
     );
 
-    const crypto_buffer_data = new NativeFunction(
-        getCallableExport(targetModule, 'CRYPTO_BUFFER_data'),
+    const crypto_buffer_data = lazyCryptoFunction(targetModule,
+        'CRYPTO_BUFFER_data',
         'pointer', ['pointer']
     );
 
@@ -361,8 +375,8 @@ function patchTargetLib(targetModule, targetName) {
             'int', []
         )();
 
-        X509_STORE_CTX_get_ex_data = new NativeFunction(
-            getCallableExport(targetModule, 'X509_STORE_CTX_get_ex_data'),
+        X509_STORE_CTX_get_ex_data = lazyCryptoFunction(targetModule,
+            'X509_STORE_CTX_get_ex_data',
             'pointer', ['pointer', 'int']
         );
 
